@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+  <title>Ursinho — tiros viram corações (versão final)</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    html,body{height:100%}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Arial;background:#071021;color:#fff;display:flex;align-items:center;justify-content:center;padding:18px}
+    .stage{width:100%;max-width:1100px;background:linear-gradient(180deg,#07101a,#061022);border-radius:14px;padding:18px;position:relative;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+    .layout{display:flex;gap:18px;align-items:flex-start}
+    /* Left column fixo para ursinho (fica bem à esquerda) */
+    .left{flex:0 0 320px;max-width:34%;display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding-left:6px}
+    .hint{font-size:13px;color:#c9d6e8;opacity:.95}
+    .bear-wrap{width:320px;height:320px;border-radius:14px;background:linear-gradient(180deg,#0f2731,#071018);display:flex;align-items:center;justify-content:center;box-shadow:0 8px 28px rgba(0,0,0,.6);overflow:visible;cursor:pointer;position:relative;border:1px solid rgba(255,255,255,.03);transition:transform .12s ease;z-index:40}
+    .bear-wrap.pulse{transform:scale(.985)}
+    .bear-img{width:90%;height:90%;object-fit:contain;display:block;pointer-events:none;border-radius:8px}
+    .center{flex:1;min-height:420px;position:relative;display:flex;align-items:center;justify-content:center}
+    .hearts-layer{position:absolute;inset:0;pointer-events:none;z-index:20}
+    .particle{position:absolute;width:20px;height:20px;transform-origin:center center;will-change:transform,opacity;z-index:21}
+    .big-heart{position:absolute;left:50%;top:42%;transform:translate(-50%,-40%) scale(.6);opacity:0;z-index:24;pointer-events:none;filter:drop-shadow(0 18px 36px rgba(0,0,0,.45))}
+    .message{position:absolute;left:50%;transform:translateX(-50%) translateY(12px);text-align:center;opacity:0;bottom:18px;width:90%;max-width:560px;z-index:26}
+    .line1{font-weight:800;font-size:20px;color:#ff2b2b;opacity:0;transform:translateY(8px);transition:opacity .6s ease, transform .6s ease}
+    .cta{display:inline-block;margin-top:10px;padding:12px 20px;border-radius:999px;background:#2b0f10;color:#fff;font-weight:800;cursor:pointer;user-select:none;box-shadow:0 8px 32px rgba(0,0,0,.5);transition:transform .12s ease}
+    .cta:active{transform:translateY(2px) scale(.995)}
+
+    /* small screens */
+    @media (max-width:900px){
+      .layout{flex-direction:column;align-items:center;gap:14px}
+      .left{max-width:100%;flex-basis:auto;align-items:center;padding-left:0}
+      .bear-wrap{width:240px;height:240px}
+      .particle{width:16px;height:16px}
+      .center{min-height:360px}
+      .line1{font-size:18px}
+      .big-heart{top:38%}
+    }
+    @media (max-width:420px){
+      .bear-wrap{width:200px;height:200px}
+      .particle{width:14px;height:14px}
+      .line1{font-size:16px}
+      .cta{padding:10px 14px}
+    }
+
+    /* debug box (visível apenas se algo falhar, ajuda no teste) */
+    #debugBox{position:fixed;right:12px;bottom:12px;background:rgba(0,0,0,0.6);padding:8px 10px;border-radius:8px;color:#fff;font-size:12px;z-index:9999;pointer-events:none;opacity:0.9}
+  </style>
+</head>
+<body>
+  <div class="stage" role="main" aria-label="Animação ursinho">
+    <div class="layout">
+      <div class="left">
+        <div class="hint">Toque no ursinho à esquerda — corações sairão dele e irão para o centro.</div>
+        <div id="bearWrap" class="bear-wrap" role="button" tabindex="0" aria-pressed="false" aria-label="Ursinho — toque para atirar">
+          <img id="bearImg" class="bear-img" src="ursinho.jpg" alt="Ursinho parado">
+        </div>
+      </div>
+
+      <div class="center" id="centerCol" aria-live="polite">
+        <div id="heartsLayer" class="hearts-layer" aria-hidden="true"></div>
+
+        <!-- big heart (mostrado quando partículas terminam) -->
+        <svg id="bigHeart" class="big-heart" width="420" height="420" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M23.6 4.4c-2.1 0-3.9 1.2-4.6 2.9-.7-1.7-2.5-2.9-4.6-2.9C9.1 4.4 7 6.5 7 9.2c0 5.5 8.1 12.1 8.9 12.7.2.2.5.3.8.3.3 0 .6-.1.8-.3.8-.6 8.9-7.2 8.9-12.7 0-2.7-2.1-4.8-4.6-4.8z" fill="#4B0013"/>
+        </svg>
+
+        <div id="messageBox" class="message" aria-hidden="true">
+          <div id="line1" class="line1">Ops, esses tiros se transformaram em algo sobre você.</div>
+          <div style="height:10px"></div>
+          <div id="cta" class="cta" role="link" tabindex="0">Aperte aqui</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- debug box: mostrará "clicado" quando o toque for registrado -->
+  <div id="debugBox" aria-hidden="true">Pronto</div>
+
+  <script>
+    // ---------- CONFIG ----------
+    const STATIC_IMG = 'ursinho.jpg'
+    const SHOOT_GIF  = 'atirando.gif'
+    // Deterministic grid to fill the heart shape:
+    const GRID_COLS = 9
+    const GRID_ROWS = 7
+    const TOTAL = GRID_COLS * GRID_ROWS
+    const DELAY_BETWEEN = 75   // ms between each particle (slower = more visible)
+    const DURATION_MIN = 900
+    const DURATION_MAX = 1500
+    const ASSEMBLY_EXTRA = 600
+    // ---------- /CONFIG ----------
+
+    const bearWrap = document.getElementById('bearWrap')
+    const bearImg  = document.getElementById('bearImg')
+    const heartsLayer = document.getElementById('heartsLayer')
+    const centerCol = document.getElementById('centerCol')
+    const bigHeart = document.getElementById('bigHeart')
+    const messageBox = document.getElementById('messageBox')
+    const line1 = document.getElementById('line1')
+    const cta = document.getElementById('cta')
+    const debugBox = document.getElementById('debugBox')
+
+    // Helpful visible debug + console
+    function debug(msg){
+      try{
+        debugBox.innerText = msg
+        console.log('[URSINHO]', msg)
+      }catch(e){}
+    }
+
+    // Safe preload (and mark if missing)
+    (function preload(){
+      [STATIC_IMG, SHOOT_GIF].forEach(src=>{
+        const img = new Image()
+        img.onload = ()=> debug('imagem ok: ' + src)
+        img.onerror = ()=> debug('não encontrou: ' + src)
+        img.src = src
+      })
+    })()
+
+    // Get origin point (right side of bear)
+    function getOrigin(){
+      const r = bearWrap.getBoundingClientRect()
+      return { x: r.left + r.width * 0.72 + (window.pageXOffset || 0), y: r.top + r.height * 0.52 + (window.pageYOffset || 0) }
+    }
+
+    // Deterministic targets on heart curve (grid sampling) -> always forms heart
+    function generateTargets(cols, rows){
+      const rect = centerCol.getBoundingClientRect()
+      const cx = rect.left + rect.width/2 + (window.pageXOffset || 0)
+      const cy = rect.top + rect.height/2 + (window.pageYOffset || 0) - 8
+      const minDim = Math.min(rect.width, rect.height)
+      const scale = (minDim * 0.048)
+
+      const arr = []
+      for(let r=0;r<rows;r++){
+        const radial = 1 - (r / Math.max(1, rows-1)) // outer -> inner
+        for(let c=0;c<cols;c++){
+          const t = -Math.PI + (c / Math.max(1, cols-1)) * 2 * Math.PI
+          const xBase = 16 * Math.pow(Math.sin(t), 3)
+          const yBase = 13 * Math.cos(t) - 5*Math.cos(2*t) - 2*Math.cos(3*t) - Math.cos(4*t)
+          const x = cx + xBase * scale * radial
+          const y = cy - yBase * scale * radial
+          arr.push({x,y,radial,angle:Math.atan2(yBase,xBase)})
+        }
+      }
+      // order outer->inner, then by angle for a neat trace
+      arr.sort((a,b)=>{
+        if(Math.abs(b.radial - a.radial) > 1e-6) return b.radial - a.radial
+        return a.angle - b.angle
+      })
+      return arr.map(p => ({x:p.x, y:p.y}))
+    }
+
+    // Create small heart element
+    function createParticle(size=20, color='#ff6b6b'){
+      const d = document.createElement('div')
+      d.className = 'particle'
+      d.style.width = size + 'px'
+      d.style.height = size + 'px'
+      d.style.position = 'absolute'
+      d.style.opacity = 0
+      d.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M12 21s-7.5-4.5-9.2-7.2C.9 10.7 3.1 6 7 5.2 9.1 4.7 11.1 5.6 12 7c.9-1.4 2.9-2.3 5-1.8 3.9.8 6.1 5.5 4.2 8.6C19.5 16.5 12 21 12 21z" fill="${color}"/></svg>`
+      return d
+    }
+
+    // Cubic bezier point
+    function cubic(t,p0,p1,p2,p3){
+      const u = 1 - t
+      const tt = t*t, uu = u*u
+      const uuu = uu * u
+      const ttt = tt * t
+      return {
+        x: uuu*p0.x + 3*uu*t*p1.x + 3*u*tt*p2.x + ttt*p3.x,
+        y: uuu*p0.y + 3*uu*t*p1.y + 3*u*tt*p2.y + ttt*p3.y
+      }
+    }
+
+    // Animate one particle from -> to
+    function animateParticle(el, from, to, delay, duration, idx){
+      el.style.left = (from.x - el.offsetWidth/2) + 'px'
+      el.style.top  = (from.y - el.offsetHeight/2) + 'px'
+      heartsLayer.appendChild(el)
+
+      const start = performance.now() + delay
+      const cp1 = { x: from.x + (to.x - from.x)*0.25 + (Math.random()*80 - 40), y: from.y - (120 + Math.random()*60) }
+      const cp2 = { x: from.x + (to.x - from.x)*0.6 + (Math.random()*60 - 30), y: to.y - (26 + Math.random()*24) }
+
+      function frame(now){
+        if(now < start){ requestAnimationFrame(frame); return }
+        const t = Math.min(1, (now - start) / duration)
+        const ease = 1 - Math.pow(1 - t, 4) // easeOutQuart
+        const p = cubic(ease, from, cp1, cp2, to)
+        el.style.left = (p.x - el.offsetWidth/2) + 'px'
+        el.style.top  = (p.y - el.offsetHeight/2) + 'px'
+        const s = 0.6 + 0.8 * ease
+        el.style.transform = `scale(${s}) rotate(${(1-ease)*(idx%7 - 3)*8}deg)`
+        el.style.opacity = 0.12 + 0.88 * ease
+        if(t < 1) requestAnimationFrame(frame)
+        else {
+          el.style.left = (to.x - el.offsetWidth/2) + 'px'
+          el.style.top  = (to.y - el.offsetHeight/2) + 'px'
+          el.style.transform = 'scale(1) rotate(0deg)'
+          el.style.opacity = 1
+        }
+      }
+      requestAnimationFrame(frame)
+    }
+
+    // Main
+    let activated = false
+    function startSequence(){
+      if(activated) return
+      activated = true
+      debug('clicado')
+
+      // visual pulse
+      bearWrap.classList.add('pulse')
+      setTimeout(()=>bearWrap.classList.remove('pulse'), 120)
+
+      // change to GIF (if exists)
+      try{ bearImg.src = SHOOT_GIF; bearImg.alt = 'Ursinho atirando' }catch(e){}
+
+      const origin = getOrigin()
+      const targets = generateTargets(GRID_COLS, GRID_ROWS)
+
+      // clear any previous
+      heartsLayer.innerHTML = ''
+
+      for(let i=0;i<targets.length;i++){
+        const size = (i % 11 === 0) ? 24 : (i % 5 === 0 ? 18 : 16)
+        const part = createParticle(size, '#ff4b5a') // color visible; change to #4B0013 if desired
+        // append-measure-remove to force offsetWidth available
+        heartsLayer.appendChild(part)
+        const dummy = part.offsetWidth
+        part.remove()
+
+        const delay = i * DELAY_BETWEEN
+        const duration = DURATION_MIN + Math.floor(Math.random()*(DURATION_MAX - DURATION_MIN))
+        animateParticle(part, origin, targets[i], delay, duration, i)
+      }
+
+      // show big heart + text after finishing
+      const finishEstimate = targets.length * DELAY_BETWEEN + DURATION_MAX + ASSEMBLY_EXTRA
+      setTimeout(()=>{
+        bigHeart.style.transition = 'transform 900ms cubic-bezier(.2,.9,.2,1), opacity 700ms ease'
+        bigHeart.style.transform = 'translate(-50%,-40%) scale(1)'
+        bigHeart.style.opacity = 1
+
+        messageBox.style.transition = 'opacity 800ms ease, transform 800ms cubic-bezier(.2,.9,.2,1)'
+        messageBox.style.opacity = 1
+        messageBox.style.transform = 'translateX(-50%) translateY(0)'
+        setTimeout(()=>{ line1.style.opacity = 1; line1.style.transform = 'translateY(0)'; }, 180)
+        // restore static image after a short pause
+        setTimeout(()=>{ try{ bearImg.src = STATIC_IMG; bearImg.alt = 'Ursinho parado' }catch(e){} }, 1600)
+      }, finishEstimate)
+    }
+
+    // Robust event listeners: click + touchstart + pointerup (no preventDefault)
+    function attach(el, fn){
+      el.addEventListener('click', ()=>fn())
+      el.addEventListener('touchstart', ()=>fn(), {passive:true})
+      el.addEventListener('pointerup', ()=>fn())
+      el.addEventListener('keydown', (e)=>{ if(e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn() } })
+    }
+    attach(bearWrap, startSequence)
+
+    // CTA navigation
+    cta.addEventListener('click', ()=>{ window.location.href = 'texto.html' })
+    cta.addEventListener('keydown', (e)=>{ if(e.key === 'Enter' || e.key === ' ') window.location.href = 'texto.html' })
+
+    // Final debug message on load
+    debug('pronto — toque no ursinho (esquerda).')
+    console.log('[URSINHO] pronto. TOTAL_PARTICLES =', TOTAL)
+  </script>
+</body>
+</html>
